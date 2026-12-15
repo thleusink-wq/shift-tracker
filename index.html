@@ -75,7 +75,7 @@ nav button.on{color:var(--ink);background:var(--card)}
 <script>
 {
 const KEY='shiftTracker.v1';
-const DEF={settings:{wage:11,mpg:28,gas:2.89,reimbPerMile:0.55},active:null,shifts:[]};
+const DEF={settings:{wage:8.25,mpg:13.4,gas:2.89,reimbPerMile:0.55},active:null,shifts:[]};
 let db=load(), view='home', form=null, delId=null, clearSure=false;
 
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts)){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;return d}}catch(e){}return JSON.parse(JSON.stringify(DEF))}
