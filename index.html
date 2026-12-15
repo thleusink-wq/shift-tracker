@@ -75,10 +75,10 @@ nav button.on{color:var(--ink);background:var(--card)}
 <script>
 {
 const KEY='shiftTracker.v1';
-const DEF={settings:{wage:11,mpg:28,gas:2.89,reimbPer:1.25},active:null,shifts:[]};
+const DEF={settings:{wage:11,mpg:28,gas:2.89,reimbPerMile:0.55},active:null,shifts:[]};
 let db=load(), view='home', form=null, delId=null, clearSure=false;
 
-function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts))return d}catch(e){}return JSON.parse(JSON.stringify(DEF))}
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts)){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;return d}}catch(e){}return JSON.parse(JSON.stringify(DEF))}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}}
 const $=id=>document.getElementById(id);
 const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
@@ -125,7 +125,7 @@ function homeView(){
   h+='<section class="card"><h2>Where it came from</h2>'
     +'<div class="row"><span>Wage · '+last.hours+' hrs × '+money(last.wage)+'</span><span>'+money(c.wagePay)+'</span></div>'
     +'<div class="row"><span>Tips · '+last.deliveries+' deliveries</span><span>'+money(last.tips)+'</span></div>'
-    +'<div class="row"><span>Mileage reimbursement</span><span>'+money(last.reimb)+'</span></div>'
+    +'<div class="row"><span>Mileage reimbursement · '+last.miles+' mi</span><span>'+money(last.reimb)+'</span></div>'
     +'<div class="row dim"><span>Gas · '+last.miles+' mi at '+last.mpg+' mpg</span><span>'+money(-c.gasCost)+'</span></div>'
     +'<div class="row total"><span>Take-home</span><span>'+money(c.net)+'</span></div></section>';
   const ws=weekStart(new Date()), wk=s.filter(x=>parseYmd(x.date)>=ws).reverse();
@@ -165,7 +165,7 @@ function formView(){
   return h;
 }
 function wireForm(){
-  ['date','hours','odoEnd','miles','deliveries','tips','reimb','wage','mpg','gas'].forEach(k=>{const el=$('f-'+k);if(!el)return;el.addEventListener('input',()=>{form[k]=el.value;if(k==='reimb')form.reimbTouched=true;if(k==='deliveries'&&!form.reimbTouched){form.reimb=form.deliveries===''?'':(Math.round(num(form.deliveries)*db.settings.reimbPer*100)/100).toFixed(2);$('f-reimb').value=form.reimb}preview()})});
+  ['date','hours','odoEnd','miles','deliveries','tips','reimb','wage','mpg','gas'].forEach(k=>{const el=$('f-'+k);if(!el)return;el.addEventListener('input',()=>{form[k]=el.value;if(k==='reimb')form.reimbTouched=true;if((k==='miles'||k==='odoEnd')&&!form.reimbTouched){const m=formMiles();form.reimb=m>0?(Math.round(m*db.settings.reimbPerMile*100)/100).toFixed(2):'';$('f-reimb').value=form.reimb}preview()})});
   preview();
 }
 function preview(){
@@ -184,7 +184,7 @@ function historyView(){
 function settingsView(){
   const st=db.settings;
   return'<div class="top"><h1>Settings</h1></div><section class="card"><div class="stack"><p class="muted" style="margin:0">These fill in each new shift. You can still change them per shift.</p><div class="grid2">'
-    +f('s-wage','Hourly wage ($)',st.wage)+f('s-reimbPer','Reimbursement per delivery ($)',st.reimbPer)+f('s-mpg','Car MPG',st.mpg)+f('s-gas','Gas price ($/gal)',st.gas)
+    +f('s-wage','Hourly wage ($)',st.wage)+f('s-reimbPerMile','Reimbursement per mile ($)',st.reimbPerMile)+f('s-mpg','Car MPG',st.mpg)+f('s-gas','Gas price ($/gal)',st.gas)
     +'</div><button class="primary" data-act="saveSettings">Save settings</button><p class="muted" id="saved" role="status" style="margin:0"></p></div></section>'
     +'<section class="card"><div class="stack"><h2 style="margin:0">Your data</h2><p class="muted" style="margin:0">Shifts are saved on this phone only. Export now and then as a backup.</p><button class="ghost" data-act="export">Export shifts (CSV)</button><button class="ghost" data-act="clear" style="'+(clearSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearSure?'Tap again to delete everything':'Delete all shifts')+'</button></div></section>';
 }
@@ -204,7 +204,7 @@ document.addEventListener('click',e=>{
     if(!form.manual&&num(form.odoEnd)<db.active.odoStart){err.textContent='Ending odometer is lower than your starting '+db.active.odoStart+'.';return}
     s.id=String(Date.now());s.created=new Date().toISOString();db.shifts.push(s);if(!form.manual)db.active=null;save();view='home';render()
   }
-  else if(a==='saveSettings'){['wage','reimbPer','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));save();$('saved').textContent='Saved.'}
+  else if(a==='saveSettings'){['wage','reimbPerMile','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));save();$('saved').textContent='Saved.'}
   else if(a==='export'){
     const rows=[['date','hours','miles','deliveries','tips','reimbursement','wage','mpg','gas_price','gas_cost','take_home','real_hourly']].concat(sorted().map(x=>{const c=calc(x);return[x.date,x.hours,x.miles,x.deliveries,x.tips,x.reimb,x.wage,x.mpg,x.gas,c.gasCost.toFixed(2),c.net.toFixed(2),c.hourly.toFixed(2)]}));
     const url=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));
