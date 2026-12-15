@@ -25,7 +25,8 @@ https://thleusink-wq.github.io/shift-tracker and installed on my iPhone's home s
 - Saved only on my phone, in `localStorage`.
 - **Never change the storage key** (`shiftTracker.v1`) or break existing saved shifts.
   Any change to the saved data shape must still load old data.
-- Export to CSV is the backup.
+- Export to CSV is the backup; Import CSV (Settings) restores it, merging and skipping duplicates.
+  Keep the export columns compatible with the importer.
 
 ## Style
 Black and red, matching my portfolio site.

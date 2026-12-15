@@ -50,7 +50,10 @@ button,.btn{font:600 16px Inter,system-ui,sans-serif;min-height:52px;border-radi
 button:focus-visible,input:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:500;color:var(--soft)}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;line-height:46px}
+input::-webkit-date-and-time-value{text-align:left;margin:0}
 input{font:500 16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;height:46px;padding:0 12px;width:100%;color-scheme:dark}
+.warn{color:var(--hot)!important;font-weight:600}
 .stack{display:flex;flex-direction:column;gap:12px}
 .hist{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:center}
 .hist:last-child{border-bottom:0}
@@ -76,7 +79,7 @@ nav button.on{color:var(--ink);background:var(--card)}
 {
 const KEY='shiftTracker.v1';
 const DEF={settings:{wage:8.25,mpg:13.4,gas:2.89,reimbPerMile:0.55},active:null,shifts:[]};
-let db=load(), view='home', form=null, delId=null, clearSure=false;
+let db=load(), view='home', form=null, delId=null, clearSure=false, discardSure=false, bigOk=false, importMsg='';
 
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts)){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;return d}}catch(e){}return JSON.parse(JSON.stringify(DEF))}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}}
@@ -113,7 +116,7 @@ function homeView(){
   let h='<div class="top"><h1>Shift Tracker</h1><span class="muted">'+nice(ymd(new Date()))+'</span></div>';
   if(db.active){
     const mins=Math.max(0,Math.round((Date.now()-new Date(db.active.start))/60000));
-    h+='<section class="card"><p style="margin:0 0 4px;font-weight:600"><span class="pulse" aria-hidden="true"></span>On shift since '+clock(db.active.start)+'</p><p class="muted" style="margin:0 0 14px">'+Math.floor(mins/60)+'h '+pad(mins%60)+'m so far · started at '+db.active.odoStart.toLocaleString()+' mi</p><button class="redbtn" data-act="end">End shift</button></section>';
+    h+='<section class="card"><p style="margin:0 0 4px;font-weight:600"><span class="pulse" aria-hidden="true"></span>On shift since '+clock(db.active.start)+'</p><p class="muted" style="margin:0 0 14px">'+Math.floor(mins/60)+'h '+pad(mins%60)+'m so far · started at '+db.active.odoStart.toLocaleString()+' mi</p><div class="stack"><button class="redbtn" data-act="end">End shift</button><button class="link" data-act="discard"'+(discardSure?' style="font-weight:600"':'')+'>'+(discardSure?'Tap again to discard this shift (nothing is saved)':'Started by mistake? Discard shift')+'</button></div></section>';
   }else{
     h+='<section class="card"><div class="stack"><label for="odo">Starting odometer (miles)<input id="odo" type="number" inputmode="decimal" placeholder="e.g. 84210"></label><button class="redbtn" data-act="start">Start shift</button><button class="link" data-act="manual">Forgot to start? Log a past shift</button></div></section>';
   }
@@ -172,7 +175,8 @@ function preview(){
   const s=formShift(),c=calc(s);
   $('pv').innerHTML=money(c.hourly)+'<small> /hr</small>';
   $('pv2').textContent='Take-home '+money(c.net)+' · gas '+money(c.gasCost)+(s.deliveries?' · '+money(s.tips/s.deliveries)+' avg tip':'');
-  const n=$('milesNote');if(n)n.textContent=form.odoEnd?formMiles()+' miles driven':'Started at '+db.active.odoStart+' mi';
+  const n=$('milesNote');if(n){const low=form.odoEnd!==''&&num(form.odoEnd)<db.active.odoStart;n.classList.toggle('warn',low);n.textContent=!form.odoEnd?'Started at '+db.active.odoStart+' mi':low?'Lower than your start ('+db.active.odoStart+' mi). Check it.':formMiles()+' miles driven'}
+  bigOk=false;
 }
 
 function historyView(){
@@ -186,22 +190,26 @@ function settingsView(){
   return'<div class="top"><h1>Settings</h1></div><section class="card"><div class="stack"><p class="muted" style="margin:0">These fill in each new shift. You can still change them per shift.</p><div class="grid2">'
     +f('s-wage','Hourly wage ($)',st.wage)+f('s-reimbPerMile','Reimbursement per mile ($)',st.reimbPerMile)+f('s-mpg','Car MPG',st.mpg)+f('s-gas','Gas price ($/gal)',st.gas)
     +'</div><button class="primary" data-act="saveSettings">Save settings</button><p class="muted" id="saved" role="status" style="margin:0"></p></div></section>'
-    +'<section class="card"><div class="stack"><h2 style="margin:0">Your data</h2><p class="muted" style="margin:0">Shifts are saved on this phone only. Export now and then as a backup.</p><button class="ghost" data-act="export">Export shifts (CSV)</button><button class="ghost" data-act="clear" style="'+(clearSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearSure?'Tap again to delete everything':'Delete all shifts')+'</button></div></section>';
+    +'<section class="card"><div class="stack"><h2 style="margin:0">Your data</h2><p class="muted" style="margin:0">Shifts are saved on this phone only. Export now and then as a backup. Import adds shifts from an export and skips ones you already have.</p><button class="ghost" data-act="export">Export shifts (CSV)</button><button class="ghost" data-act="import">Import shifts (CSV)</button><input id="importFile" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden><p class="muted" id="importMsg" role="status" style="margin:0">'+importMsg+'</p><button class="ghost" data-act="clear" style="'+(clearSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearSure?'Tap again to delete everything':'Delete all shifts')+'</button></div></section>';
 }
 
 document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(t.dataset.tab){view=t.dataset.tab;delId=null;clearSure=false;render();return}
+  if(t.dataset.tab){view=t.dataset.tab;delId=null;clearSure=false;discardSure=false;importMsg='';render();return}
   if(t.dataset.del){const id=t.dataset.del;if(delId===id){db.shifts=db.shifts.filter(x=>x.id!==id);delId=null;save()}else delId=id;render();return}
   const a=t.dataset.act;
   if(a==='start'){const o=num($('odo').value);if(!$('odo').value){$('odo').focus();return}db.active={start:new Date().toISOString(),odoStart:o};save();render()}
-  else if(a==='end'){form=newForm(false);view='form';render()}
+  else if(a==='discard'){if(discardSure){db.active=null;save();discardSure=false}else discardSure=true;render()}
+  else if(a==='import'){$('importFile').click()}
+  else if(a==='end'){discardSure=false;form=newForm(false);view='form';render()}
   else if(a==='manual'){form=newForm(true);view='form';render()}
   else if(a==='cancel'){view='home';render()}
   else if(a==='save'){
     const s=formShift(),err=$('err');
     if(!s.date||s.hours<=0){err.textContent='Add the hours you worked.';return}
-    if(!form.manual&&num(form.odoEnd)<db.active.odoStart){err.textContent='Ending odometer is lower than your starting '+db.active.odoStart+'.';return}
+    if(!form.manual&&form.odoEnd===''){err.textContent='Add your ending odometer.';$('f-odoEnd').focus();return}
+    if(!form.manual&&num(form.odoEnd)<db.active.odoStart){err.textContent='Ending odometer is lower than your starting '+db.active.odoStart+'.';$('f-odoEnd').focus();return}
+    if(s.miles>250&&!bigOk){bigOk=true;err.textContent=s.miles+' miles is a lot for one shift. Check the numbers, or tap Save again if it\'s right.';return}
     s.id=String(Date.now());s.created=new Date().toISOString();db.shifts.push(s);if(!form.manual)db.active=null;save();view='home';render()
   }
   else if(a==='saveSettings'){['wage','reimbPerMile','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));save();$('saved').textContent='Saved.'}
@@ -211,6 +219,36 @@ document.addEventListener('click',e=>{
     const l=document.createElement('a');l.href=url;l.download='shifts-'+ymd(new Date())+'.csv';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
   }
   else if(a==='clear'){if(clearSure){db.shifts=[];db.active=null;save();clearSure=false}else clearSure=true;render()}
+});
+function parseCsv(text){
+  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());
+  if(lines.length<2)throw new Error('That file has no shifts in it.');
+  const cells=l=>l.split(',').map(c=>c.trim().replace(/^"|"$/g,'').replace(/[$\s]/g,''));
+  const head=cells(lines[0]).map(h=>h.toLowerCase());
+  const need=['date','hours','miles','deliveries','tips','reimbursement','wage','mpg','gas_price'];
+  const miss=need.filter(k=>!head.includes(k));
+  if(miss.length)throw new Error('This doesn\'t look like a Shift Tracker export (missing '+miss.join(', ')+').');
+  const col=k=>head.indexOf(k), out=[];let bad=0;
+  lines.slice(1).forEach(l=>{
+    const r=cells(l);let d=r[col('date')]||'';
+    const us=d.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    if(us)d=(us[3].length===2?'20'+us[3]:us[3])+'-'+pad(+us[1])+'-'+pad(+us[2]);
+    const h=num(r[col('hours')]);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||isNaN(parseYmd(d))||h<=0){bad++;return}
+    out.push({date:d,hours:h,miles:num(r[col('miles')]),deliveries:Math.round(num(r[col('deliveries')])),tips:num(r[col('tips')]),reimb:num(r[col('reimbursement')]),wage:num(r[col('wage')]),mpg:num(r[col('mpg')]),gas:num(r[col('gas_price')])});
+  });
+  return{rows:out,bad};
+}
+const shiftKey=x=>[x.date,x.hours,x.miles,x.deliveries,x.tips].map(v=>typeof v==='number'?Math.round(v*100)/100:v).join('|');
+document.addEventListener('change',e=>{
+  if(e.target.id!=='importFile'||!e.target.files[0])return;
+  const file=e.target.files[0];e.target.value='';
+  file.text().then(text=>{
+    const{rows,bad}=parseCsv(text), have=new Set(db.shifts.map(shiftKey)), base=Date.now();let added=0,dup=0;
+    rows.forEach((s,i)=>{const k=shiftKey(s);if(have.has(k)){dup++;return}have.add(k);s.id='imp'+base+'-'+i;s.created=new Date(base+i).toISOString();db.shifts.push(s);added++});
+    if(added)save();
+    importMsg='Imported '+added+' shift'+(added===1?'':'s')+(dup?', skipped '+dup+' already saved':'')+(bad?', skipped '+bad+' unreadable row'+(bad===1?'':'s'):'')+'.';
+  }).catch(err=>{importMsg=err.message||'Couldn\'t read that file.'}).then(()=>{if(view==='settings')render()});
 });
 setInterval(()=>{if(view==='home'&&db.active&&!document.activeElement.matches('input'))render()},30000);
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
