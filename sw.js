@@ -1,5 +1,5 @@
-const CACHE = 'shift-tracker-v4';
-const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png'];
+const CACHE = 'shift-tracker-v5';
+const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png', './vendor/leaflet.js', './vendor/leaflet.css'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

@@ -60,7 +60,16 @@ input{font:500 16px Inter,system-ui,sans-serif;color:var(--ink);background:var(-
 .hist .del{width:auto;min-height:44px;padding:0 14px;font-size:14px;background:#241b1d;color:var(--ink)}
 .hist .del.sure{background:var(--hot);color:#fff}
 nav{position:fixed;left:0;right:0;bottom:0;background:rgba(11,11,12,.96);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px max(16px,env(safe-area-inset-left,0px)) calc(env(safe-area-inset-bottom,0px) + 6px)}
-nav div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;max-width:560px}
+nav div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;max-width:560px}
+#map{height:320px;border-radius:14px;overflow:hidden;background:#0f0f11;margin-top:4px}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink)}
+.leaflet-container a.leaflet-popup-close-button{color:var(--soft)}
+.leaflet-control-attribution{background:rgba(11,11,12,.8)!important;color:var(--soft)!important}
+.leaflet-control-attribution a{color:var(--soft)!important}
+.review{border:1px solid var(--hot)}
+.miss{color:var(--hot);font-size:12px;margin:0}
+.bar.street{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 62px}
+.bar.street span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav button{background:none;color:var(--soft);min-height:48px;font-size:14px;font-weight:500;border-radius:12px}
 nav button.on{color:var(--ink);background:var(--card)}
 .empty{text-align:center;padding:28px 18px}
@@ -72,16 +81,20 @@ nav button.on{color:var(--ink);background:var(--card)}
 <main id="app"></main>
 <nav aria-label="Main"><div>
   <button id="tab-home" data-tab="home">Home</button>
+  <button id="tab-tips" data-tab="tips">Tips</button>
   <button id="tab-history" data-tab="history">History</button>
   <button id="tab-settings" data-tab="settings">Settings</button>
 </div></nav>
 <script>
 {
 const KEY='shiftTracker.v1';
-const DEF={settings:{wage:8.25,mpg:13.4,gas:2.89,reimbPerMile:0.55},active:null,shifts:[]};
+const DEF={settings:{wage:8.25,mpg:13.4,gas:2.89,reimbPerMile:0.55,city:'Ankeny, IA'},active:null,shifts:[],tips:[],geo:{}};
 let db=load(), view='home', form=null, delId=null, clearSure=false, discardSure=false, bigOk=false, importMsg='';
+let pending=[], ocrMsg='', tipDel=null, clearTipsSure=false, showAllTips=false;
 
-function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts)){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;return d}}catch(e){}return JSON.parse(JSON.stringify(DEF))}
+// Older saves have no tips/geo/city yet. Fill them in so nothing already saved breaks.
+function upgrade(d){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;if(d.settings.city==null)d.settings.city='Ankeny, IA';if(!Array.isArray(d.tips))d.tips=[];if(!d.geo||typeof d.geo!=='object')d.geo={};return d}
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts))return upgrade(d)}catch(e){}return JSON.parse(JSON.stringify(DEF))}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}}
 const $=id=>document.getElementById(id);
 const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
@@ -106,8 +119,10 @@ function sorted(){return db.shifts.slice().sort((a,b)=>(b.date+b.created).locale
 function render(){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===view||(view==='form'&&b.dataset.tab==='home')));
   const a=$('app');
-  a.innerHTML=view==='form'?formView():view==='history'?historyView():view==='settings'?settingsView():homeView();
+  if(map){map.remove();map=null}
+  a.innerHTML=view==='form'?formView():view==='tips'?tipsView():view==='history'?historyView():view==='settings'?settingsView():homeView();
   if(view==='form')wireForm();
+  if(view==='tips')drawMap();
   window.scrollTo(0,0);
 }
 
@@ -151,7 +166,10 @@ function newForm(manual){
   const st=db.settings, act=db.active&&!manual;
   let hours='';
   if(act){const m=(Date.now()-new Date(db.active.start))/3600000;hours=String(Math.round(m*4)/4)}
-  return{manual:!act,date:act?ymd(new Date(db.active.start)):ymd(new Date()),hours,odoEnd:'',miles:'',deliveries:'',tips:'',reimb:'',reimbTouched:false,wage:String(st.wage),mpg:String(st.mpg),gas:String(st.gas)};
+  const date=act?ymd(new Date(db.active.start)):ymd(new Date());
+  // If tips were logged in the Tips tab for this day, fill them in (still editable).
+  const tl=db.tips.filter(t=>t.date===date);
+  return{manual:!act,date,hours,odoEnd:'',miles:'',deliveries:tl.length?String(tl.length):'',tips:tl.length?(Math.round(tl.reduce((s,t)=>s+t.tip,0)*100)/100).toFixed(2):'',fromTips:tl.length,reimb:'',reimbTouched:false,wage:String(st.wage),mpg:String(st.mpg),gas:String(st.gas)};
 }
 function formMiles(){return form.manual?num(form.miles):Math.max(0,num(form.odoEnd)-db.active.odoStart)}
 function formShift(){return{date:form.date,hours:num(form.hours),miles:Math.round(formMiles()*10)/10,deliveries:Math.round(num(form.deliveries)),tips:num(form.tips),reimb:num(form.reimb),wage:num(form.wage),mpg:num(form.mpg),gas:num(form.gas)}}
@@ -161,6 +179,7 @@ function formView(){
   h+='<div class="grid2">'+f('f-date','Date',form.date,'date')+f('f-hours','Hours worked',form.hours)+'</div>';
   h+='<div class="grid2">'+(form.manual?f('f-miles','Miles driven',form.miles):f('f-odoEnd','Ending odometer',form.odoEnd)+'<p class="muted" id="milesNote" style="margin:0;align-self:end;padding-bottom:12px"></p>')+'</div>';
   h+='<div class="grid2">'+f('f-deliveries','Deliveries',form.deliveries)+f('f-tips','Tips ($)',form.tips)+'</div>';
+  if(form.fromTips)h+='<p class="muted" style="margin:-4px 0 0">Filled in from the '+form.fromTips+' tip'+(form.fromTips===1?'':'s')+' you logged today. Change them if they\'re off.</p>';
   h+='<div class="grid2">'+f('f-reimb','Mileage reimbursement ($)',form.reimb)+f('f-wage','Hourly wage ($)',form.wage)+'</div>';
   h+='<div class="grid2">'+f('f-mpg','Car MPG',form.mpg)+f('f-gas','Gas price ($/gal)',form.gas)+'</div>';
   h+='<section class="card hero" style="margin:0"><span class="muted">Real hourly pay</span><div class="big" id="pv">$0.00<small> /hr</small></div><span class="muted" id="pv2"></span></section>';
@@ -189,18 +208,182 @@ function settingsView(){
   const st=db.settings;
   return'<div class="top"><h1>Settings</h1></div><section class="card"><div class="stack"><p class="muted" style="margin:0">These fill in each new shift. You can still change them per shift.</p><div class="grid2">'
     +f('s-wage','Hourly wage ($)',st.wage)+f('s-reimbPerMile','Reimbursement per mile ($)',st.reimbPerMile)+f('s-mpg','Car MPG',st.mpg)+f('s-gas','Gas price ($/gal)',st.gas)
-    +'</div><button class="primary" data-act="saveSettings">Save settings</button><p class="muted" id="saved" role="status" style="margin:0"></p></div></section>'
-    +'<section class="card"><div class="stack"><h2 style="margin:0">Your data</h2><p class="muted" style="margin:0">Shifts are saved on this phone only. Export now and then as a backup. Import adds shifts from an export and skips ones you already have.</p><button class="ghost" data-act="export">Export shifts (CSV)</button><button class="ghost" data-act="import">Import shifts (CSV)</button><input id="importFile" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden><p class="muted" id="importMsg" role="status" style="margin:0">'+importMsg+'</p><button class="ghost" data-act="clear" style="'+(clearSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearSure?'Tap again to delete everything':'Delete all shifts')+'</button></div></section>';
+    +'</div><label for="s-city">Town for the tips map<input id="s-city" type="text" value="'+esc(st.city||'')+'"></label><button class="primary" data-act="saveSettings">Save settings</button><p class="muted" id="saved" role="status" style="margin:0"></p></div></section>'
+    +'<section class="card"><div class="stack"><h2 style="margin:0">Your data</h2><p class="muted" style="margin:0">Shifts and tips are saved on this phone only. Export now and then as a backup. Import takes either export, adds what\'s new and skips what you already have.</p><button class="ghost" data-act="export">Export shifts (CSV)</button><button class="ghost" data-act="exportTips">Export tips (CSV)</button><button class="ghost" data-act="import">Import shifts or tips (CSV)</button><input id="importFile" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden><p class="muted" id="importMsg" role="status" style="margin:0">'+importMsg+'</p><button class="ghost" data-act="clear" style="'+(clearSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearSure?'Tap again to delete every shift':'Delete all shifts')+'</button><button class="ghost" data-act="clearTips" style="'+(clearTipsSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearTipsSure?'Tap again to delete every tip':'Delete all tips')+'</button></div></section>';
+}
+
+// ---------- Tips + heat map ----------
+// Privacy: screenshots are read on this phone (Tesseract runs in the browser). Only the street
+// name, time and tip are kept. The house number, the rest of the text and the image are thrown away.
+// The map only ever sends a street name + town to OpenStreetMap to place the pin.
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SUF={street:'St',st:'St',avenue:'Ave',ave:'Ave',av:'Ave',drive:'Dr',dr:'Dr',road:'Rd',rd:'Rd',boulevard:'Blvd',blvd:'Blvd',lane:'Ln',ln:'Ln',court:'Ct',ct:'Ct',circle:'Cir',cir:'Cir',place:'Pl',pl:'Pl',way:'Way',parkway:'Pkwy',pkwy:'Pkwy',terrace:'Ter',ter:'Ter',trail:'Trl',trl:'Trl',highway:'Hwy',hwy:'Hwy',point:'Pt',pt:'Pt',crossing:'Xing',xing:'Xing',loop:'Loop',run:'Run',square:'Sq',sq:'Sq',path:'Path',row:'Row',pass:'Pass',ridge:'Ridge'};
+const SUF_RE=Object.keys(SUF).filter(k=>k!=='ridge').join('|');
+// house number, optional direction, 1-5 name words, a street type, optional trailing direction
+const ADDR_RE=new RegExp('\\b\\d{1,6}[A-Za-z]?\\s+((?:(?:N|S|E|W|NE|NW|SE|SW)\\.?\\s+)?(?:[A-Za-z0-9\'.-]+\\s+){0,4}?(?:'+SUF_RE+')\\b\\.?(?:\\s+(?:N|S|E|W|NE|NW|SE|SW)\\b)?)','i');
+function cleanStreet(s){
+  return String(s).replace(/^\s*\d+[A-Za-z]?\s+/,'').replace(/[#,].*$/,'').replace(/\b(apt|unit|ste|suite|lot)\b.*$/i,'').replace(/\./g,'').trim().split(/\s+/).filter(Boolean).map((w,i,a)=>{
+    const l=w.toLowerCase();
+    if(/^(n|s|e|w|ne|nw|se|sw)$/.test(l))return l.toUpperCase();
+    if(i===a.length-1&&SUF[l])return SUF[l];
+    if(i===a.length-2&&SUF[l]&&/^(n|s|e|w|ne|nw|se|sw)$/i.test(a[i+1]))return SUF[l];
+    return /^\d/.test(w)?l:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase();
+  }).join(' ');
+}
+const streetKey=s=>cleanStreet(s).toLowerCase();
+function parseShot(text){
+  const out={street:'',time:'',tip:'',date:''};
+  const flat=text.replace(/[|]/g,' ');
+  for(const line of flat.split(/\n/)){const m=line.replace(/\s+/g,' ').match(ADDR_RE);if(m){out.street=cleanStreet(m[1]);break}}
+  // Prefer a time with AM/PM (the order time). The phone's clock at the top usually has none.
+  const t=flat.match(/\b(1[0-2]|0?[1-9])[:.]([0-5]\d)\s*([ap])\.?\s?m\b/i);
+  if(t){let h=+t[1]%12;if(t[3].toLowerCase()==='p')h+=12;out.time=pad(h)+':'+t[2]}
+  else{const t2=flat.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);if(t2)out.time=pad(+t2[1])+':'+t2[2]}
+  const lines=text.split(/\n/);
+  for(let i=0;i<lines.length&&out.tip==='';i++){
+    if(!/\btip/i.test(lines[i]))continue;
+    const seek=(lines[i].replace(/^.*?tip\w*/i,'')+' '+(lines[i+1]||''));
+    const a=seek.match(/\$\s*(\d{1,3}(?:[.,]\d{2})?)|\b(\d{1,3}[.,]\d{2})\b/);
+    if(a)out.tip=(a[1]||a[2]).replace(',','.');
+  }
+  const d=flat.match(/\b(1[0-2]|0?[1-9])\/([0-2]?\d|3[01])\/(\d{2}|\d{4})\b/);
+  if(d)out.date=(d[3].length===2?'20'+d[3]:d[3])+'-'+pad(+d[1])+'-'+pad(+d[2]);
+  return out;
+}
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Couldn\'t load '+src));document.head.appendChild(s)})}
+function loadCss(href){if(document.querySelector('link[href="'+href+'"]'))return;const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l)}
+let ocrWorker=null;
+async function readShots(files){
+  ocrMsg='Getting the reader ready (first time takes a few seconds)…';render();
+  try{
+    if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+    if(!ocrWorker)ocrWorker=await Tesseract.createWorker('eng');
+    let i=0;
+    for(const file of files){
+      i++;ocrMsg='Reading screenshot '+i+' of '+files.length+'…';if(view==='tips')render();
+      const r=await ocrWorker.recognize(file);
+      const p=parseShot(r.data.text||'');
+      if(!p.date)p.date=ymd(new Date(file.lastModified||Date.now()));
+      if(!p.time&&file.lastModified){const d=new Date(file.lastModified);p.time=pad(d.getHours())+':'+pad(d.getMinutes())}
+      pending.push(p);
+    }
+    ocrMsg='Check these, then tap Save. The screenshots weren\'t saved.';
+  }catch(err){ocrMsg='Couldn\'t read that. You need a connection the first time so the reader can load. You can still add it by hand.'}
+  if(view==='tips')render();
+}
+function tipStats(key){
+  const g={};db.tips.forEach(t=>{const k=key(t);if(k==null)return;g[k]=g[k]||{k,n:0,sum:0,label:t.street};g[k].n++;g[k].sum+=t.tip});
+  return Object.values(g).map(x=>({...x,avg:x.sum/x.n}));
+}
+function bars(list,cls,label){
+  if(!list.length)return'';
+  const max=Math.max(...list.map(x=>x.avg),0.01);
+  return list.map((x,i)=>'<div class="bar '+cls+'"><span class="muted">'+label(x)+'</span><div class="track"><div class="fill'+(i===0&&list.length>1?' best':'')+'" style="width:'+Math.max(2,Math.round(x.avg/max*100))+'%"></div></div><b>'+money(x.avg)+'</b></div>').join('');
+}
+const hourName=h=>(h%12||12)+(h<12?'am':'pm');
+function tipsView(){
+  const n=db.tips.length;
+  let h='<div class="top"><h1>Tips</h1><span class="muted">'+n+' deliver'+(n===1?'y':'ies')+'</span></div>';
+  h+='<section class="card"><div class="stack"><button class="redbtn" data-act="shots">Add from screenshots</button><button class="link" data-act="addTip">Add one by hand</button><input id="shotFile" type="file" accept="image/*" multiple hidden>'+(ocrMsg?'<p class="muted" role="status" style="margin:0">'+esc(ocrMsg)+'</p>':'')+'</div></section>';
+  pending.forEach((p,i)=>{
+    h+='<section class="card review"><div class="stack"><label for="p'+i+'-street">Street (no house number)<input id="p'+i+'-street" type="text" autocomplete="off" value="'+esc(p.street)+'" placeholder="e.g. NW Prairie Ridge Dr"></label>'+(p.street?'':'<p class="miss">Couldn\'t find the street. Type it in.</p>')
+      +'<div class="grid2"><label for="p'+i+'-tip">Tip ($)<input id="p'+i+'-tip" type="number" inputmode="decimal" step="any" min="0" value="'+esc(p.tip)+'"></label><label for="p'+i+'-time">Time<input id="p'+i+'-time" type="time" value="'+esc(p.time)+'"></label></div>'+(p.tip===''?'<p class="miss">Couldn\'t find the tip. Type it in (0 if none).</p>':'')
+      +'<label for="p'+i+'-date">Date<input id="p'+i+'-date" type="date" value="'+esc(p.date)+'"></label>'
+      +'<p class="muted" id="p'+i+'-err" role="alert" style="margin:0"></p><div class="grid2"><button class="ghost" data-skip="'+i+'">Skip</button><button class="primary" data-keep="'+i+'">Save</button></div></div></section>';
+  });
+  if(!n&&!pending.length){
+    return h+'<section class="card empty"><p style="margin:0 0 6px;font-weight:600">No tips logged yet</p><p class="muted" style="margin:0">Add a screenshot after each delivery. It reads the street, time and tip right on your phone. The house number and the screenshot itself are never saved. Once you have a few, you\'ll see which streets and hours tip best.</p></section>';
+  }
+  if(n){
+    h+='<section class="card"><h2>Heat map · avg tip by street</h2><div id="map" role="img" aria-label="Map of the streets you delivered to, bigger and redder dots tip more"></div><p class="muted" id="mapMsg" style="margin:8px 0 0">Bigger dot = more deliveries. Redder = better tips.</p></section>';
+    const st=tipStats(t=>streetKey(t.street)).sort((a,b)=>b.avg-a.avg);
+    h+='<section class="card"><h2>Best streets (avg tip)</h2>'+bars(st.slice(0,8),'street',x=>esc(x.label)+' · '+x.n)+(st.length>8?'<p class="muted" style="margin:8px 0 0">Worst so far: '+esc(st[st.length-1].label)+' at '+money(st[st.length-1].avg)+'.</p>':'')+'</section>';
+    const hr=tipStats(t=>t.time?parseInt(t.time,10):null).sort((a,b)=>a.k-b.k);
+    if(hr.length){const best=hr.reduce((a,b)=>b.avg>a.avg?b:a);const ranked=hr.slice().sort((a,b)=>b.avg-a.avg);
+      h+='<section class="card"><h2>Best hours (avg tip)</h2>'+bars(ranked,'',x=>hourName(+x.k))+'<p style="margin:8px 0 0">Best hour so far: <strong style="color:var(--hot)">'+hourName(+best.k)+'</strong>.</p></section>'}
+    const list=db.tips.slice().sort((a,b)=>(b.date+b.time+b.id).localeCompare(a.date+a.time+a.id));
+    const shown=showAllTips?list:list.slice(0,15);
+    h+='<section class="card"><h2>Recent</h2>'+shown.map(t=>'<div class="hist"><div><b>'+esc(t.street)+'</b><div class="muted">'+nice(t.date)+(t.time?' · '+hourName(parseInt(t.time,10)).replace(/(am|pm)$/,':'+t.time.slice(3)+'$1'):'')+'</div><div>'+money(t.tip)+' tip</div></div><button class="del'+(tipDel===t.id?' sure':'')+'" data-deltip="'+t.id+'">'+(tipDel===t.id?'Tap to confirm':'Delete')+'</button></div>').join('')
+      +(list.length>15?'<button class="link" data-act="allTips">'+(showAllTips?'Show fewer':'Show all '+list.length)+'</button>':'')+'</section>';
+  }
+  return h;
+}
+let map=null, geoBusy=false;
+async function drawMap(){
+  if(!db.tips.length||!$('map'))return;
+  try{
+    loadCss('vendor/leaflet.css');
+    if(!window.L)await loadScript('vendor/leaflet.js');
+  }catch(e){const m=$('mapMsg');if(m)m.textContent='Map needs a connection. Your street and hour stats below still work.';return}
+  if(!$('map')||view!=='tips')return;
+  if(map){map.remove();map=null}
+  map=L.map('map',{zoomControl:false,attributionControl:true}).setView([41.73,-93.6],12);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
+  plotMarkers();
+  geocodeMissing();
+}
+const geoKey=s=>(db.settings.city||'').toLowerCase()+'|'+streetKey(s);
+function plotMarkers(){
+  if(!map)return;
+  const st=tipStats(t=>streetKey(t.street)).filter(x=>Array.isArray(db.geo[geoKey(x.label)]));
+  if(map._tipLayer)map._tipLayer.remove();
+  const layer=L.layerGroup().addTo(map);map._tipLayer=layer;
+  if(!st.length)return;
+  const lo=Math.min(...st.map(x=>x.avg)),hi=Math.max(...st.map(x=>x.avg));
+  const mix=r=>{const a=[122,106,108],b=[255,59,71];return'rgb('+a.map((v,i)=>Math.round(v+(b[i]-v)*r)).join(',')+')'};
+  st.forEach(x=>{const r=hi>lo?(x.avg-lo)/(hi-lo):1;
+    L.circleMarker(db.geo[geoKey(x.label)],{radius:7+Math.min(14,x.n*2),color:mix(r),fillColor:mix(r),fillOpacity:.65,weight:1})
+      .bindPopup('<b>'+esc(x.label)+'</b><br>'+money(x.avg)+' avg · '+x.n+' deliver'+(x.n===1?'y':'ies')).addTo(layer)});
+  map.fitBounds(L.featureGroup(layer.getLayers()).getBounds().pad(0.25),{maxZoom:15});
+}
+async function geocodeMissing(){
+  if(geoBusy)return;geoBusy=true;
+  const want=[...new Set(db.tips.map(t=>t.street))].filter(s=>!(geoKey(s) in db.geo));
+  for(const s of want){
+    if(!map)break;
+    const m=$('mapMsg');if(m)m.textContent='Placing '+s+' on the map…';
+    try{
+      const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q='+encodeURIComponent(s+', '+db.settings.city));
+      const j=await r.json();
+      db.geo[geoKey(s)]=j&&j[0]?[+j[0].lat,+j[0].lon]:0;save();plotMarkers();
+    }catch(e){break}
+    await new Promise(ok=>setTimeout(ok,1100)); // OpenStreetMap asks for max 1 lookup per second
+  }
+  geoBusy=false;
+  const miss=[...new Set(db.tips.map(t=>t.street))].filter(s=>db.geo[geoKey(s)]===0);
+  const m=$('mapMsg');if(m)m.textContent=miss.length?'Couldn\'t find on the map: '+miss.join(', ')+'. Check the spelling.':'Bigger dot = more deliveries. Redder = better tips.';
+}
+function keepPending(i){
+  const g=k=>$('p'+i+'-'+k).value.trim(), err=$('p'+i+'-err');
+  const street=cleanStreet(g('street')), tip=g('tip'), date=g('date');
+  if(!street){err.textContent='Add the street.';$('p'+i+'-street').focus();return}
+  if(/^\d/.test(g('street'))&&street!==g('street'))$('p'+i+'-street').value=street;
+  if(tip===''||num(tip)<0){err.textContent='Add the tip (0 if none).';$('p'+i+'-tip').focus();return}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){err.textContent='Add the date.';return}
+  db.tips.push({id:'t'+Date.now()+'-'+i,date,time:g('time'),street,tip:Math.round(num(tip)*100)/100});
+  save();pending.splice(i,1);if(!pending.length)ocrMsg='';render();
 }
 
 document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(t.dataset.tab){view=t.dataset.tab;delId=null;clearSure=false;discardSure=false;importMsg='';render();return}
+  if(t.dataset.keep!=null){keepPending(+t.dataset.keep);return}
+  if(t.dataset.skip!=null){pending.splice(+t.dataset.skip,1);if(!pending.length)ocrMsg='';render();return}
+  if(t.dataset.deltip){const id=t.dataset.deltip;if(tipDel===id){db.tips=db.tips.filter(x=>x.id!==id);tipDel=null;save()}else tipDel=id;render();return}
+  if(t.dataset.tab){view=t.dataset.tab;delId=null;tipDel=null;clearSure=false;clearTipsSure=false;discardSure=false;importMsg='';render();return}
   if(t.dataset.del){const id=t.dataset.del;if(delId===id){db.shifts=db.shifts.filter(x=>x.id!==id);delId=null;save()}else delId=id;render();return}
   const a=t.dataset.act;
   if(a==='start'){const o=num($('odo').value);if(!$('odo').value){$('odo').focus();return}db.active={start:new Date().toISOString(),odoStart:o};save();render()}
   else if(a==='discard'){if(discardSure){db.active=null;save();discardSure=false}else discardSure=true;render()}
   else if(a==='import'){$('importFile').click()}
+  else if(a==='shots'){$('shotFile').click()}
+  else if(a==='addTip'){const d=new Date();pending.unshift({street:'',tip:'',time:pad(d.getHours())+':'+pad(d.getMinutes()),date:ymd(d),hand:true});render();setTimeout(()=>{const el=$('p0-street');if(el)el.focus()},0)}
+  else if(a==='allTips'){showAllTips=!showAllTips;render()}
+  else if(a==='exportTips'){
+    const rows=[['date','time','street','tip']].concat(db.tips.slice().sort((x,y)=>(x.date+x.time).localeCompare(y.date+y.time)).map(x=>[x.date,x.time,'"'+x.street.replace(/"/g,'')+'"',x.tip.toFixed(2)]));
+    const url=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));
+    const l=document.createElement('a');l.href=url;l.download='tips-'+ymd(new Date())+'.csv';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+  }
+  else if(a==='clearTips'){if(clearTipsSure){db.tips=[];clearTipsSure=false;save()}else clearTipsSure=true;render()}
   else if(a==='end'){discardSure=false;form=newForm(false);view='form';render()}
   else if(a==='manual'){form=newForm(true);view='form';render()}
   else if(a==='cancel'){view='home';render()}
@@ -212,7 +395,7 @@ document.addEventListener('click',e=>{
     if(s.miles>250&&!bigOk){bigOk=true;err.textContent=s.miles+' miles is a lot for one shift. Check the numbers, or tap Save again if it\'s right.';return}
     s.id=String(Date.now());s.created=new Date().toISOString();db.shifts.push(s);if(!form.manual)db.active=null;save();view='home';render()
   }
-  else if(a==='saveSettings'){['wage','reimbPerMile','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));save();$('saved').textContent='Saved.'}
+  else if(a==='saveSettings'){['wage','reimbPerMile','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));db.settings.city=$('s-city').value.trim()||'Ankeny, IA';save();$('saved').textContent='Saved.'}
   else if(a==='export'){
     const rows=[['date','hours','miles','deliveries','tips','reimbursement','wage','mpg','gas_price','gas_cost','take_home','real_hourly']].concat(sorted().map(x=>{const c=calc(x);return[x.date,x.hours,x.miles,x.deliveries,x.tips,x.reimb,x.wage,x.mpg,x.gas,c.gasCost.toFixed(2),c.net.toFixed(2),c.hourly.toFixed(2)]}));
     const url=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));
@@ -240,10 +423,30 @@ function parseCsv(text){
   return{rows:out,bad};
 }
 const shiftKey=x=>[x.date,x.hours,x.miles,x.deliveries,x.tips].map(v=>typeof v==='number'?Math.round(v*100)/100:v).join('|');
+function parseTipsCsv(text){
+  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());
+  const cells=l=>(l.match(/("([^"]*)"|[^,]*)(,|$)/g)||[]).map(c=>c.replace(/,$/,'').trim().replace(/^"|"$/g,''));
+  const head=cells(lines[0]).map(h=>h.toLowerCase()), col=k=>head.indexOf(k), out=[];let bad=0;
+  lines.slice(1).forEach(l=>{const r=cells(l), d=r[col('date')]||'', street=cleanStreet(r[col('street')]||''), tip=num((r[col('tip')]||'').replace('$',''));
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!street){bad++;return}
+    const tm=r[col('time')]||'';out.push({date:d,time:/^\d{1,2}:\d{2}$/.test(tm)?tm.padStart(5,'0'):'',street,tip:Math.round(tip*100)/100})});
+  return{rows:out,bad};
+}
+const tipKey=x=>[x.date,x.time,streetKey(x.street),x.tip.toFixed(2)].join('|');
+document.addEventListener('input',e=>{const m=(e.target.id||'').match(/^p(\d+)-(street|tip|time|date)$/);if(m&&pending[+m[1]])pending[+m[1]][m[2]]=e.target.value});
 document.addEventListener('change',e=>{
+  if(e.target.id==='shotFile'&&e.target.files.length){const files=[...e.target.files];e.target.value='';readShots(files);return}
   if(e.target.id!=='importFile'||!e.target.files[0])return;
   const file=e.target.files[0];e.target.value='';
   file.text().then(text=>{
+    const first=(text.replace(/^\uFEFF/,'').split(/\r?\n/)[0]||'').toLowerCase();
+    if(/\bstreet\b/.test(first)){
+      const{rows,bad}=parseTipsCsv(text), have=new Set(db.tips.map(tipKey)), base=Date.now();let added=0,dup=0;
+      rows.forEach((s,i)=>{const k=tipKey(s);if(have.has(k)){dup++;return}have.add(k);s.id='timp'+base+'-'+i;db.tips.push(s);added++});
+      if(added)save();
+      importMsg='Imported '+added+' tip'+(added===1?'':'s')+(dup?', skipped '+dup+' already saved':'')+(bad?', skipped '+bad+' unreadable row'+(bad===1?'':'s'):'')+'.';
+      return;
+    }
     const{rows,bad}=parseCsv(text), have=new Set(db.shifts.map(shiftKey)), base=Date.now();let added=0,dup=0;
     rows.forEach((s,i)=>{const k=shiftKey(s);if(have.has(k)){dup++;return}have.add(k);s.id='imp'+base+'-'+i;s.created=new Date(base+i).toISOString();db.shifts.push(s);added++});
     if(added)save();
