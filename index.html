@@ -238,7 +238,11 @@ function parseShot(text){
   // Prefer a time with AM/PM (the order time). The phone's clock at the top usually has none.
   const t=flat.match(/\b(1[0-2]|0?[1-9])[:.]([0-5]\d)\s*([ap])\.?\s?m\b/i);
   if(t){let h=+t[1]%12;if(t[3].toLowerCase()==='p')h+=12;out.time=pad(h)+':'+t[2]}
-  else{const t2=flat.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);if(t2)out.time=pad(+t2[1])+':'+t2[2]}
+  else{
+    // No AM/PM: usually the phone clock at the top (= when the screenshot was taken).
+    const t2=flat.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    if(t2){const h=+t2[1];if(h>12||h===0)out.time=pad(h)+':'+t2[2];else out.clock={h,m:t2[2]}}
+  }
   const lines=text.split(/\n/);
   for(let i=0;i<lines.length&&out.tip==='';i++){
     if(!/\btip/i.test(lines[i]))continue;
@@ -264,7 +268,16 @@ async function readShots(files){
       const r=await ocrWorker.recognize(file);
       const p=parseShot(r.data.text||'');
       if(!p.date)p.date=ymd(new Date(file.lastModified||Date.now()));
-      if(!p.time&&file.lastModified){const d=new Date(file.lastModified);p.time=pad(d.getHours())+':'+pad(d.getMinutes())}
+      const fd=new Date(file.lastModified||Date.now()), fmin=fd.getHours()*60+fd.getMinutes();
+      if(!p.time&&p.clock){
+        // Pick AM or PM, whichever is closer to when the file was made. Default to PM (delivery hours).
+        const am=(p.clock.h%12)*60+(+p.clock.m), pm=am+720;
+        const dist=x=>Math.min(Math.abs(x-fmin),1440-Math.abs(x-fmin));
+        const use=file.lastModified?(dist(am)<dist(pm)?am:pm):pm;
+        p.time=pad(Math.floor(use/60))+':'+pad(use%60);
+      }
+      if(!p.time)p.time=pad(fd.getHours())+':'+pad(fd.getMinutes());
+      delete p.clock;
       pending.push(p);
     }
     ocrMsg='Check these, then tap Save. The screenshots weren\'t saved.';
