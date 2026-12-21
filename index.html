@@ -61,11 +61,6 @@ input{font:500 16px Inter,system-ui,sans-serif;color:var(--ink);background:var(-
 .hist .del.sure{background:var(--hot);color:#fff}
 nav{position:fixed;left:0;right:0;bottom:0;background:rgba(11,11,12,.96);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px max(16px,env(safe-area-inset-left,0px)) calc(env(safe-area-inset-bottom,0px) + 6px)}
 nav div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;max-width:560px}
-#map{height:320px;border-radius:14px;overflow:hidden;background:#0f0f11;margin-top:4px}
-.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink)}
-.leaflet-container a.leaflet-popup-close-button{color:var(--soft)}
-.leaflet-control-attribution{background:rgba(11,11,12,.8)!important;color:var(--soft)!important}
-.leaflet-control-attribution a{color:var(--soft)!important}
 .review{border:1px solid var(--hot)}
 .miss{color:var(--hot);font-size:12px;margin:0}
 .bar.street{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 62px}
@@ -88,12 +83,13 @@ nav button.on{color:var(--ink);background:var(--card)}
 <script>
 {
 const KEY='shiftTracker.v1';
-const DEF={settings:{wage:8.25,mpg:13.4,gas:2.89,reimbPerMile:0.55,city:'Ankeny, IA'},active:null,shifts:[],tips:[],geo:{}};
+const DEF={settings:{wage:8.25,mpg:13.4,gas:2.89,reimbPerMile:0.55},active:null,shifts:[],tips:[]};
 let db=load(), view='home', form=null, delId=null, clearSure=false, discardSure=false, bigOk=false, importMsg='';
 let pending=[], ocrMsg='', tipDel=null, clearTipsSure=false, showAllTips=false;
 
-// Older saves have no tips/geo/city yet. Fill them in so nothing already saved breaks.
-function upgrade(d){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;if(d.settings.city==null)d.settings.city='Ankeny, IA';if(!Array.isArray(d.tips))d.tips=[];if(!d.geo||typeof d.geo!=='object')d.geo={};return d}
+// Older saves have no tips yet. Fill them in so nothing already saved breaks.
+// Saves from the old heat map also carry settings.city and geo; they are unused and left alone.
+function upgrade(d){if(d.settings.reimbPerMile==null)d.settings.reimbPerMile=0.55;if(!Array.isArray(d.tips))d.tips=[];return d}
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.settings&&Array.isArray(d.shifts))return upgrade(d)}catch(e){}return JSON.parse(JSON.stringify(DEF))}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}}
 const $=id=>document.getElementById(id);
@@ -119,10 +115,8 @@ function sorted(){return db.shifts.slice().sort((a,b)=>(b.date+b.created).locale
 function render(){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===view||(view==='form'&&b.dataset.tab==='home')));
   const a=$('app');
-  if(map){map.remove();map=null}
   a.innerHTML=view==='form'?formView():view==='tips'?tipsView():view==='history'?historyView():view==='settings'?settingsView():homeView();
   if(view==='form')wireForm();
-  if(view==='tips')drawMap();
   window.scrollTo(0,0);
 }
 
@@ -208,14 +202,13 @@ function settingsView(){
   const st=db.settings;
   return'<div class="top"><h1>Settings</h1></div><section class="card"><div class="stack"><p class="muted" style="margin:0">These fill in each new shift. You can still change them per shift.</p><div class="grid2">'
     +f('s-wage','Hourly wage ($)',st.wage)+f('s-reimbPerMile','Reimbursement per mile ($)',st.reimbPerMile)+f('s-mpg','Car MPG',st.mpg)+f('s-gas','Gas price ($/gal)',st.gas)
-    +'</div><label for="s-city">Town for the tips map<input id="s-city" type="text" value="'+esc(st.city||'')+'"></label><button class="primary" data-act="saveSettings">Save settings</button><p class="muted" id="saved" role="status" style="margin:0"></p></div></section>'
+    +'</div><button class="primary" data-act="saveSettings">Save settings</button><p class="muted" id="saved" role="status" style="margin:0"></p></div></section>'
     +'<section class="card"><div class="stack"><h2 style="margin:0">Your data</h2><p class="muted" style="margin:0">Shifts and tips are saved on this phone only. Export now and then as a backup. Import takes either export, adds what\'s new and skips what you already have.</p><button class="ghost" data-act="export">Export shifts (CSV)</button><button class="ghost" data-act="exportTips">Export tips (CSV)</button><button class="ghost" data-act="import">Import shifts or tips (CSV)</button><input id="importFile" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden><p class="muted" id="importMsg" role="status" style="margin:0">'+importMsg+'</p><button class="ghost" data-act="clear" style="'+(clearSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearSure?'Tap again to delete every shift':'Delete all shifts')+'</button><button class="ghost" data-act="clearTips" style="'+(clearTipsSure?'border-color:var(--hot);color:var(--hot)':'')+'">'+(clearTipsSure?'Tap again to delete every tip':'Delete all tips')+'</button></div></section>';
 }
 
-// ---------- Tips + heat map ----------
+// ---------- Tips ----------
 // Privacy: screenshots are read on this phone (Tesseract runs in the browser). Only the street
 // name, time and tip are kept. The house number, the rest of the text and the image are thrown away.
-// The map only ever sends a street name + town to OpenStreetMap to place the pin.
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SUF={street:'St',st:'St',avenue:'Ave',ave:'Ave',av:'Ave',drive:'Dr',dr:'Dr',road:'Rd',rd:'Rd',boulevard:'Blvd',blvd:'Blvd',lane:'Ln',ln:'Ln',court:'Ct',ct:'Ct',circle:'Cir',cir:'Cir',place:'Pl',pl:'Pl',way:'Way',parkway:'Pkwy',pkwy:'Pkwy',terrace:'Ter',ter:'Ter',trail:'Trl',trl:'Trl',highway:'Hwy',hwy:'Hwy',point:'Pt',pt:'Pt',crossing:'Xing',xing:'Xing',loop:'Loop',run:'Run',square:'Sq',sq:'Sq',path:'Path',row:'Row',pass:'Pass',ridge:'Ridge'};
 const SUF_RE=Object.keys(SUF).filter(k=>k!=='ridge').join('|');
@@ -255,7 +248,6 @@ function parseShot(text){
   return out;
 }
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Couldn\'t load '+src));document.head.appendChild(s)})}
-function loadCss(href){if(document.querySelector('link[href="'+href+'"]'))return;const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l)}
 let ocrWorker=null;
 async function readShots(files){
   ocrMsg='Getting the reader ready (first time takes a few seconds)…';render();
@@ -308,7 +300,6 @@ function tipsView(){
     return h+'<section class="card empty"><p style="margin:0 0 6px;font-weight:600">No tips logged yet</p><p class="muted" style="margin:0">Add a screenshot after each delivery. It reads the street, time and tip right on your phone. The house number and the screenshot itself are never saved. Once you have a few, you\'ll see which streets and hours tip best.</p></section>';
   }
   if(n){
-    h+='<section class="card"><h2>Heat map · avg tip by street</h2><div id="map" role="img" aria-label="Map of the streets you delivered to, bigger and redder dots tip more"></div><p class="muted" id="mapMsg" style="margin:8px 0 0">Bigger dot = more deliveries. Redder = better tips.</p></section>';
     const st=tipStats(t=>streetKey(t.street)).sort((a,b)=>b.avg-a.avg);
     h+='<section class="card"><h2>Best streets (avg tip)</h2>'+bars(st.slice(0,8),'street',x=>esc(x.label)+' · '+x.n)+(st.length>8?'<p class="muted" style="margin:8px 0 0">Worst so far: '+esc(st[st.length-1].label)+' at '+money(st[st.length-1].avg)+'.</p>':'')+'</section>';
     const hr=tipStats(t=>t.time?parseInt(t.time,10):null).sort((a,b)=>a.k-b.k);
@@ -320,51 +311,6 @@ function tipsView(){
       +(list.length>15?'<button class="link" data-act="allTips">'+(showAllTips?'Show fewer':'Show all '+list.length)+'</button>':'')+'</section>';
   }
   return h;
-}
-let map=null, geoBusy=false;
-async function drawMap(){
-  if(!db.tips.length||!$('map'))return;
-  try{
-    loadCss('vendor/leaflet.css');
-    if(!window.L)await loadScript('vendor/leaflet.js');
-  }catch(e){const m=$('mapMsg');if(m)m.textContent='Map needs a connection. Your street and hour stats below still work.';return}
-  if(!$('map')||view!=='tips')return;
-  if(map){map.remove();map=null}
-  map=L.map('map',{zoomControl:false,attributionControl:true}).setView([41.73,-93.6],12);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
-  plotMarkers();
-  geocodeMissing();
-}
-const geoKey=s=>(db.settings.city||'').toLowerCase()+'|'+streetKey(s);
-function plotMarkers(){
-  if(!map)return;
-  const st=tipStats(t=>streetKey(t.street)).filter(x=>Array.isArray(db.geo[geoKey(x.label)]));
-  if(map._tipLayer)map._tipLayer.remove();
-  const layer=L.layerGroup().addTo(map);map._tipLayer=layer;
-  if(!st.length)return;
-  const lo=Math.min(...st.map(x=>x.avg)),hi=Math.max(...st.map(x=>x.avg));
-  const mix=r=>{const a=[122,106,108],b=[255,59,71];return'rgb('+a.map((v,i)=>Math.round(v+(b[i]-v)*r)).join(',')+')'};
-  st.forEach(x=>{const r=hi>lo?(x.avg-lo)/(hi-lo):1;
-    L.circleMarker(db.geo[geoKey(x.label)],{radius:7+Math.min(14,x.n*2),color:mix(r),fillColor:mix(r),fillOpacity:.65,weight:1})
-      .bindPopup('<b>'+esc(x.label)+'</b><br>'+money(x.avg)+' avg · '+x.n+' deliver'+(x.n===1?'y':'ies')).addTo(layer)});
-  map.fitBounds(L.featureGroup(layer.getLayers()).getBounds().pad(0.25),{maxZoom:15});
-}
-async function geocodeMissing(){
-  if(geoBusy)return;geoBusy=true;
-  const want=[...new Set(db.tips.map(t=>t.street))].filter(s=>!(geoKey(s) in db.geo));
-  for(const s of want){
-    if(!map)break;
-    const m=$('mapMsg');if(m)m.textContent='Placing '+s+' on the map…';
-    try{
-      const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q='+encodeURIComponent(s+', '+db.settings.city));
-      const j=await r.json();
-      db.geo[geoKey(s)]=j&&j[0]?[+j[0].lat,+j[0].lon]:0;save();plotMarkers();
-    }catch(e){break}
-    await new Promise(ok=>setTimeout(ok,1100)); // OpenStreetMap asks for max 1 lookup per second
-  }
-  geoBusy=false;
-  const miss=[...new Set(db.tips.map(t=>t.street))].filter(s=>db.geo[geoKey(s)]===0);
-  const m=$('mapMsg');if(m)m.textContent=miss.length?'Couldn\'t find on the map: '+miss.join(', ')+'. Check the spelling.':'Bigger dot = more deliveries. Redder = better tips.';
 }
 function keepPending(i){
   const g=k=>$('p'+i+'-'+k).value.trim(), err=$('p'+i+'-err');
@@ -408,7 +354,7 @@ document.addEventListener('click',e=>{
     if(s.miles>250&&!bigOk){bigOk=true;err.textContent=s.miles+' miles is a lot for one shift. Check the numbers, or tap Save again if it\'s right.';return}
     s.id=String(Date.now());s.created=new Date().toISOString();db.shifts.push(s);if(!form.manual)db.active=null;save();view='home';render()
   }
-  else if(a==='saveSettings'){['wage','reimbPerMile','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));db.settings.city=$('s-city').value.trim()||'Ankeny, IA';save();$('saved').textContent='Saved.'}
+  else if(a==='saveSettings'){['wage','reimbPerMile','mpg','gas'].forEach(k=>db.settings[k]=num($('s-'+k).value));save();$('saved').textContent='Saved.'}
   else if(a==='export'){
     const rows=[['date','hours','miles','deliveries','tips','reimbursement','wage','mpg','gas_price','gas_cost','take_home','real_hourly']].concat(sorted().map(x=>{const c=calc(x);return[x.date,x.hours,x.miles,x.deliveries,x.tips,x.reimb,x.wage,x.mpg,x.gas,c.gasCost.toFixed(2),c.net.toFixed(2),c.hourly.toFixed(2)]}));
     const url=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));
